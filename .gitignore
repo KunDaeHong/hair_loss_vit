@@ -1,0 +1,8 @@
+# ignore python 
+.venv
+
+# ignore pycache
+__pycache__
+
+# ignore model output
+*.pt
