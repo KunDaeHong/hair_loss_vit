@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.nn.modules.linear import NonDynamicallyQuantizableLinear
 
 import numpy as np
 
@@ -34,19 +35,55 @@ class MHAtt(nn.Module):
             x: int, 
             n_head: int, 
             attn,
-            batch_first:bool=False
+            batch_first:bool=False,
+            dropout:bool=False,
+            bias:bool=True,
+            add_bias_kv:bool=False,
+            add_zero_attn:bool=False,
+            kdim=None,
+            vdim=None,
         ) -> None :
         if x % n_head != 0 :
             raise ValueError('x dim must be divisible by n_heads')
         
         self.embedDim = x
-        self.num_heads = n_head
-        self.batch_fis
-        return 0
+        self.kdim = kdim if kdim is not None else x
+        self.vdim = vdim if vdim is not None else x
+        self.qkv_same_embed_dim = self.kdim == x and self.vdim == x
 
-    def attention(self, q, k, v, mask):
-        tmp = np.matmul(    q, np.transpose(k))
-        attention = np.matmul(self.softmax(tmp / np.sqrt(mask)), v)
+        self.num_heads = n_head
+        self.batch_first = batch_first
+
+        self.head_dim = x // n_head
+        assert self.head_dim * self.num_heads == self.embedDim, "x must be divisible by n_head"
+
+        if not self.qkv_same_embed_dim:
+            self.q_proj_weight = nn.Parameter(torch.empty(x, x))
+            self.k_proj_weight = nn.Parameter(torch.empty(kdim, kdim))
+            self.v_proj_weight = nn.Parameter(torch.empty(vdim, vdim))
+            self.register_parameter('in_proj_weight', None)
+        else:
+            self.in_proj_weight = nn.Parameter('in_project_weight', torch.empty(3, x, x))
+            self.register_parameter('q_proj_weight', None)
+            self.register_parameter('k_proj_weight', None)
+            self.register_parameter('v_proj_weight', None)
+        
+        if bias:
+            self.in_proj_bias = nn.Parameter(torch.empty(3 * self.embedDim))
+        else :
+            self.register_parameter('in_proj_bias', None)
+        
+        self.out_proj = NonDynamicallyQuantizableLinear(x, x, bias=bias)
+
+        if add_bias_kv: 
+            self.bias_k = nn.Parameter(torch.empty((1, 1, self.embedDim)))
+            self.bias_v = nn.Parameter(torch.empty((1, 1, self.embedDim)))
+        else:
+            self.bias_k = self.bias_v = None
+    
+    def attention(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, mask):
+        tmp = np.matmul(q, np.transpose(k))
+        attention = np.matmul(self.softmax(tmp / np.sqrt(q.shape[-1]) + mask), v)
 
         return attention
     
@@ -62,3 +99,7 @@ class MHAtt(nn.Module):
         # Numpy Version
         exps = np.exp(z)
         return exps / np.sum(exps)
+    
+    def forward(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
+        
+        return 0
