@@ -32,8 +32,8 @@ class Encoder(nn.Module):
 class MHAtt(nn.Module):
     def __init(
             self, 
-            x: int, 
-            n_head: int, 
+            x: int, #embed_size
+            n_head: int, #헤드 갯수
             attn,
             batch_first:bool=False,
             dropout:bool=False,
@@ -100,6 +100,34 @@ class MHAtt(nn.Module):
         exps = np.exp(z)
         return exps / np.sum(exps)
     
-    def forward(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
-        
+    def forward(
+            self, 
+            q: torch.Tensor, 
+            k: torch.Tensor, 
+            v: torch.Tensor, 
+            embed_dim: int, 
+            n_heads: int, 
+            head_dim: int,
+            in_proj_weight: torch.Tensor,
+            out_proj_weight: torch.Tensor
+    ):
+        n = 1
+        heads = []
+
+        n_q = q[:, head_dim*n : head_dim*(n+1)]
+        #input proj
+        if not self.qkv_same_embed_dim:
+            in_q_proj_weight = self.q_proj_weight[:]
+            in_k_proj_weight = self.k_proj_weight[:]
+            in_v_proj_weight = self.v_proj_weight[:]
+        else:
+            #in_proj_weight 3차원에서 2차원으로 변경(위 코드의 x는 embed_dim을 의미)
+            in_q_proj_weight = in_proj_weight[:embed_dim, :]
+            in_k_proj_weight = in_proj_weight[embed_dim : embed_dim*2, :]
+            in_v_proj_weight = in_proj_weight[embed_dim*2 :, :]
+
+        n_q_weight = in_q_proj_weight[head_dim*n : head_dim*(n+1), head_dim*n : head_dim*n(n+1)]
+        n_k_weight = in_k_proj_weight[head_dim*n : head_dim*(n+1), head_dim*n : head_dim*n(n+1)]
+        n_v_weight = in_v_proj_weight[head_dim*n : head_dim*(n+1), head_dim*n : head_dim*n(n+1)]
+
         return 0
