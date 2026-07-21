@@ -114,7 +114,13 @@ class MHAtt(nn.Module):
         n = 1
         heads = []
 
+        #num_heads만큼 q, k, v를 슬라이스
+
+        #코어를 적절하게 나눌 필요가 있음.
         n_q = q[:, head_dim*n : head_dim*(n+1)]
+        n_k = k[:, head_dim*n : head_dim*(n+1)]
+        n_v = v[:, head_dim*n : head_dim*(n+1)]
+
         #input proj
         if not self.qkv_same_embed_dim:
             in_q_proj_weight = self.q_proj_weight[:]
@@ -130,4 +136,46 @@ class MHAtt(nn.Module):
         n_k_weight = in_k_proj_weight[head_dim*n : head_dim*(n+1), head_dim*n : head_dim*n(n+1)]
         n_v_weight = in_v_proj_weight[head_dim*n : head_dim*(n+1), head_dim*n : head_dim*n(n+1)]
 
-        return 0
+        print(n_q_weight.shape())
+
+        """
+        n_q matmul 계산에서 가중치 n_q(k,v)_weight를 Transpose 해주는 이유:
+        예)
+        (원본상태)
+        nquery = [
+            [ q0,  q1,  q2,  q3 ], - [행 0]: 0번 토큰 (각질)
+            [ q4,  q5,  q6,  q7 ], - [행 1]: 1번 토큰 (홍반)
+            [ q8,  q9, q10, q11 ]  - [행 2]: 2번 토큰 (모낭)
+        ]
+        n_q_weight = [
+            [ qw0,  qw1,  qw2,  qw3 ], - [행 0]: 0번 가중치 (각질)
+            [ qw4,  qw5,  qw6,  qw7 ], - [행 1]: 1번 가중치 (홍반)
+            [ qw8,  qw9, qw10, qw11 ]  - [행 2]: 2번 가중치 (모낭)
+        ]
+        
+        이기에 서로를 matmul(행렬곱) 시 가로줄과 세로줄을 곱하기에
+        q0(각질) * qw0(각질가중치) -> q1(각질) * qw4(홍반가중치)??
+        엉뚱한 것과 곱하게 됨.
+        그래서 아래와 같이 weight를 Transpose 시 세로는 모두 각질이 되어 서로 맞는 가중치와 결합하게 됨.
+                열 0 (각질)   열 1 (홍반)   열 2 (모낭)
+        [행 0]: [    qw0,          qw4,          qw8    ]
+        [행 1]: [    qw1,          qw5,          qw9    ]
+        [행 2]: [    qw2,          qw6,          qw10   ]
+        [행 3]: [    qw3,          qw7,          qw11   ]
+        q0(각질) * qw0(각질가중치) -> q1 * qw1 ... 이런식으로 맞게 계산
+        """
+        n_q = np.matmul(n_q, np.transpose(n_q_weight))
+        n_k = np.matmul(n_k, np.transpose(n_k_weight))
+        n_v = np.matmul(n_v, np.transpose(n_v_weight))
+
+        head = self.attention(n_q, n_k, n_v)
+
+        if not n == 0:
+            heads = np.concatenate([heads, head], axis=0)
+        else:
+            heads = head
+
+        heads = np.array(heads)
+        multi_att = np.matmul(heads, self.out_proj)
+
+        return multi_att
