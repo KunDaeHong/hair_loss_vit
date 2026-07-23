@@ -4,6 +4,7 @@ import torch.nn.functional as F
 from torch.nn.modules.linear import NonDynamicallyQuantizableLinear
 
 import numpy as np
+from concurrent.futures import ThreadPoolExecutor as tpl
 
 class Encoder(nn.Module):
     def __init__(self, embed_size=768, num_heads=3, dropout=0.1):
@@ -33,7 +34,7 @@ class MHAtt(nn.Module):
     def __init(
             self, 
             x: int, #embed_size
-            n_head: int, #헤드 갯수
+            n_heads: int, #헤드 갯수
             attn,
             batch_first:bool=False,
             dropout:bool=False,
@@ -43,7 +44,7 @@ class MHAtt(nn.Module):
             kdim=None,
             vdim=None,
         ) -> None :
-        if x % n_head != 0 :
+        if x % n_heads != 0 :
             raise ValueError('x dim must be divisible by n_heads')
         
         self.embedDim = x
@@ -51,10 +52,10 @@ class MHAtt(nn.Module):
         self.vdim = vdim if vdim is not None else x
         self.qkv_same_embed_dim = self.kdim == x and self.vdim == x
 
-        self.num_heads = n_head
-        self.batch_first = batch_first
+        self.num_heads = n_heads
+        self.batch_first = batch_first #현재 이게 기본값으로 계산되도록 되어 있음.
 
-        self.head_dim = x // n_head
+        self.head_dim = x // n_heads
         assert self.head_dim * self.num_heads == self.embedDim, "x must be divisible by n_head"
 
         if not self.qkv_same_embed_dim:
@@ -100,23 +101,18 @@ class MHAtt(nn.Module):
         exps = np.exp(z)
         return exps / np.sum(exps)
     
-    def forward(
-            self, 
+    #Private
+    def _forward_hook(
+            self,
+            n: int,
             q: torch.Tensor, 
             k: torch.Tensor, 
             v: torch.Tensor, 
-            embed_dim: int, 
-            n_heads: int, 
+            embed_dim: int,
             head_dim: int,
             in_proj_weight: torch.Tensor,
-            out_proj_weight: torch.Tensor
     ):
-        n = 1
-        heads = []
-
         #num_heads만큼 q, k, v를 슬라이스
-
-        #코어를 적절하게 나눌 필요가 있음.
         n_q = q[:, head_dim*n : head_dim*(n+1)]
         n_k = k[:, head_dim*n : head_dim*(n+1)]
         n_v = v[:, head_dim*n : head_dim*(n+1)]
@@ -170,11 +166,55 @@ class MHAtt(nn.Module):
 
         head = self.attention(n_q, n_k, n_v)
 
-        if not n == 0:
-            heads = np.concatenate([heads, head], axis=0)
-        else:
-            heads = head
+        return head
+    
+    def num_heads_tpl(
+            self, 
+            n_heads: int, 
+            heads: np.ndarray,
+            q: torch.Tensor, 
+            k: torch.Tensor, 
+            v: torch.Tensor, 
+            embed_dim: int,
+            head_dim: int,
+            in_proj_weight: torch.Tensor,
+        ):
+        allocate_idx = range(n_heads)
 
+        def worker(idx):
+            return self._forward_hook(
+                idx, 
+                q, 
+                k, 
+                v,
+                embed_dim,
+                head_dim,
+                in_proj_weight,
+            )
+
+        with tpl(max_workers=n_heads) as p:
+            results = list(p.map(worker,allocate_idx))
+
+        heads = np.concatenate(results, axis=-1)
+    
+    def forward(
+            self, 
+            q: torch.Tensor, 
+            k: torch.Tensor, 
+            v: torch.Tensor, 
+    ):
+        heads = []
+        self.num_heads_tpl(
+            self.num_heads, 
+            heads, 
+            q, 
+            k, 
+            v, 
+            self.embed_dim, 
+            self.head_dim, 
+            self.in_proj_weight, 
+            self.out_proj_weight
+        )
         heads = np.array(heads)
         multi_att = np.matmul(heads, self.out_proj)
 
