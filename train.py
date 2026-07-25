@@ -54,7 +54,7 @@ def train_model(num_epoch: int, model: nn.Module):
                 print("Epoch [{}/{}], Step [{}/{}], Loss: {:.4f}".format(
                     epoch+1, num_epochs, i+1, len(train_loader), loss.item()
                 ))
-    torch.save(model.state_dict(), './vit_model.pt')
+    torch.save(model.state_dict(), './vit_model_1.pt')
 
 def test_model(model: nn.Module):
     model = model.to(device)
@@ -143,7 +143,7 @@ def show_test_model(model: nn.Module):
 
 
 if __name__ == '__main__':
-    # train_model(num_epochs, model) #학습 시 활성화
-    model.load_state_dict(torch.load("./vit_model.pt")) #학습을 하지 않을 시 비활성화
-    show_test_model(model)
+    train_model(num_epochs, model) #학습 시 활성화
+    # model.load_state_dict(torch.load("./vit_model.pt")) #학습을 하지 않을 시 비활성화
+    # show_test_model(model)
 
