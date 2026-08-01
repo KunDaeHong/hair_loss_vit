@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
+from encoder import Encoder
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -13,8 +14,9 @@ from dataset_loader import BasicDataset
 
 device = torch.device('mps' if torch.backends.mps.is_available() else 'cpu') #Cuda 사용 시 mps -> cuda로 변경 필수!
 
-num_epochs = 2 #Apple Silicon은 추론성능만 좋아서 epoch를 줄였습니다.
+num_epochs = 10 #Apple Silicon은 추론성능만 좋아서 epoch를 줄였습니다.
 num_classes = 4
+num_encoder = 6
 batch_size = 100
 lr = 1e-4
 
@@ -24,9 +26,9 @@ train_loader = DataLoader(train_data, batch_size=batch_size, shuffle=True, num_w
 test_data = BasicDataset(opt_data="Validation")
 test_loader = DataLoader(test_data, batch_size=batch_size, shuffle=True, num_workers=5, pin_memory=True)
 
-model = VisionTransformer(num_classes=num_classes, in_channels=3)
+model = VisionTransformer(num_classes=num_classes, num_encoders=num_encoder, in_channels=3)
 
-def train_model(num_epoch: int, model: nn.Module):
+def train_model(num_epoch: int, model: VisionTransformer):
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr = lr)
 
@@ -43,7 +45,7 @@ def train_model(num_epoch: int, model: nn.Module):
             outputs: tuple[torch.Tensor] = model(images)
             loss: torch.Tensor = 0
 
-            for j in range(6):
+            for j in range(num_encoder):
                 loss += criterion(outputs[j], labels[:, j])
 
             optimizer.zero_grad()
@@ -144,6 +146,6 @@ def show_test_model(model: nn.Module):
 
 if __name__ == '__main__':
     train_model(num_epochs, model) #학습 시 활성화
-    # model.load_state_dict(torch.load("./vit_model.pt")) #학습을 하지 않을 시 비활성화
-    # show_test_model(model)
+    #model.load_state_dict(torch.load("./vit_model_1.pt")) #학습을 하지 않을 시 비활성화
+    #show_test_model(model)
 

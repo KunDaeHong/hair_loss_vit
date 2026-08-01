@@ -8,10 +8,10 @@ class VisionTransformer(nn.Module):
         self.img_size = img_size     #이미지 사이즈
         self.patch_size = patch_size #커널 사이즈
         self.num_tokens = (img_size[0]*img_size[1])//(patch_size**2) # 64정도가 나오게 됨. patch_size = 커널 사이즈
-        self.class_token = nn.Parameter(torch.randn((embed_size,)), requires_grad=True)
+        self.class_token = nn.Parameter(torch.randn((embed_size,)) * 0.02)
         # self.patch_embedding = nn.Linear(in_channels*patch_size**2, embed_size)
         self.patch_embedding = nn.Conv2d(3, 768, self.patch_size, self.patch_size) # 768개의 배열 안 3개(RGB)가 있고 각 색상마다 패치사이즈 만큼 존재하며 stride를 패치사이즈 만큼 주는 이유는 x는 linear이기 때문임.
-        self.pos_embedding = nn.Parameter(torch.randn((self.num_tokens + 1, embed_size), requires_grad=True))
+        self.pos_embedding = nn.Parameter(torch.randn(self.num_tokens + 1, embed_size) * 0.02)
         self.encoders = nn.ModuleList([
             Encoder(embed_size=embed_size, num_heads=num_heads) for _ in range(num_encoders)
         ])

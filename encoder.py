@@ -3,6 +3,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.nn.modules.linear import NonDynamicallyQuantizableLinear
 
+import math
 import numpy as np
 from concurrent.futures import ThreadPoolExecutor as tpl
 
@@ -20,14 +21,15 @@ class Encoder(nn.Module):
             nn.Linear(4 * embed_size, embed_size),
             nn.Dropout(dropout)
         )
-        self.dropout = nn.Dropout(dropout)
+        # self.dropout = nn.Dropout(dropout)
 
     # def gelu(x):
     #     return 0.5 * x (1 + np.tanh(np.sqrt(2/np.pi) * (x + 0.0447715 * x**3)))
 
     def forward(self, x):
-        x = self.ln1(x)
-        x = x + self.attention(x, x, x)[0]
+        norm_x = self.ln1(x)
+        # x = x + self.attention(norm_x, norm_x, norm_x)[0] #Use it if you used torch MultiheadAttention 
+        x = x + self.attention(norm_x, norm_x, norm_x)
         x = x + self.ff(self.ln2(x))
         return x
     
@@ -83,6 +85,18 @@ class MHAtt(nn.Module):
             self.bias_v = nn.Parameter(torch.empty((1, 1, self.embedDim)))
         else:
             self.bias_k = self.bias_v = None
+
+        if self.in_proj_weight is not None:
+            nn.init.xavier_uniform_(self.in_proj_weight)
+
+        if self.q_proj_weight is not None and self.k_proj_weight is not None and self.v_proj_weight is not None:
+            nn.init.xavier_uniform_(self.q_proj_weight)
+            nn.init.xavier_uniform_(self.k_proj_weight)
+            nn.init.xavier_uniform_(self.v_proj_weight)
+
+        if self.bias_k is not None and self.bias_v is not None:
+            nn.init.zeros_(self.bias_k)
+            nn.init.zeros_(self.bias_v)
     
     def attention(
             self, 
@@ -93,7 +107,7 @@ class MHAtt(nn.Module):
             dropout: float = 0.0,
         ):
         tmp = torch.matmul(q, k.transpose(-2, -1))
-        attn = self.softmax(tmp / np.sqrt(q.shape[-1])) #mask뺌
+        attn = self.softmax(tmp / math.sqrt(q.shape[-1])) #mask뺌
 
         if not dropout <= 0.0:
             attn = F.dropout(attn, dropout, self.training)
@@ -116,35 +130,54 @@ class MHAtt(nn.Module):
         return exps / torch.sum(exps, dim=-1, keepdim=True)
     
     #Private
-    def _forward_hook(
-            self,
-            n: int,
+    # def _forward_hook(
+    #         self,
+    #         q: torch.Tensor, 
+    #         k: torch.Tensor, 
+    #         v: torch.Tensor, 
+    #         embed_dim: int,
+    #         head_dim: int,
+    #         in_proj_weight: torch.Tensor,
+    # ):
+
+    #     return head
+    
+    def num_heads_tpl(
+            self, 
+            n_heads: int,
             q: torch.Tensor, 
             k: torch.Tensor, 
             v: torch.Tensor, 
             embed_dim: int,
             head_dim: int,
             in_proj_weight: torch.Tensor,
-    ):
+        ):
+
         #input proj
         if not self.qkv_same_embed_dim:
-            in_q_proj_weight = self.q_proj_weight[:]
-            in_k_proj_weight = self.k_proj_weight[:]
-            in_v_proj_weight = self.v_proj_weight[:]
+            n_q_proj_weight = self.q_proj_weight[:]
+            n_k_proj_weight = self.k_proj_weight[:]
+            n_v_proj_weight = self.v_proj_weight[:]
         else:
-            #in_proj_weight 3차원에서 2차원으로 변경(위 코드의 x는 embed_dim을 의미)
-            in_q_proj_weight = in_proj_weight[:embed_dim, :]
-            in_k_proj_weight = in_proj_weight[embed_dim : embed_dim * 2, :]
-            in_v_proj_weight = in_proj_weight[embed_dim * 2 :, :]
-
-        n_q_weight = in_q_proj_weight[head_dim*n : head_dim*(n+1), :]
-        n_k_weight = in_k_proj_weight[head_dim*n : head_dim*(n+1), :]
-        n_v_weight = in_v_proj_weight[head_dim*n : head_dim*(n+1), :]
-
-        print(n_q_weight.shape)
+            n_q_proj_weight = in_proj_weight[:embed_dim, :]
+            n_k_proj_weight = in_proj_weight[embed_dim : embed_dim * 2, :]
+            n_v_proj_weight = in_proj_weight[embed_dim * 2 :, :]
 
         """
-        n_q matmul 계산에서 가중치 n_q(k,v)_weight를 Transpose 해주는 이유:
+        *in_proj_weight를 헤드에 따라 연산을 안한 이유:
+        한번에 matmul를 하여 학습하는 것이 속도가 빠름. 
+        in_proj_weight는 **torch.empty(3 * self.embedDim, self.embedDim)**이기에 q, k, v가 linear형태로 순차 배열되어 있음.
+        그래서 아래 코드처럼 슬라이스가 필요함.
+        1. 처음 - embed_dim (q의 가중치) [embed_dim 갯수 (q)(현재 부분) + embed_dim 갯수 (k) + embed_dim 갯수 (v)]
+        2. embed_dim - embed_dim*2 (k의 가중치) [embed_dim 갯수 (q) + embed_dim 갯수 (k)(현재 부분) + embed_dim 갯수 (v)]
+        3. embed_dim*2 - 마지막 (v의 가중치) [embed_dim 갯수 (q) + embed_dim 갯수 (k) + embed_dim 갯수 (v)(현재 부분)]
+        ``
+        n_q_proj_weight = in_proj_weight[:embed_dim, :]
+        n_k_proj_weight = in_proj_weight[embed_dim : embed_dim * 2, :]
+        n_v_proj_weight = in_proj_weight[embed_dim * 2 :, :]
+        ``
+        
+        *n_q matmul 계산에서 가중치 n_q(k,v)_weight를 Transpose 해주는 이유:
         예)
         (원본상태)
         nquery = [
@@ -169,41 +202,44 @@ class MHAtt(nn.Module):
         [행 3]: [    qw3,          qw7,          qw11   ]
         q0(각질) * qw0(각질가중치) -> q1 * qw1 ... 이런식으로 맞게 계산
         """
-        n_q = torch.matmul(q, n_q_weight.T)
-        n_k = torch.matmul(k, n_k_weight.T)
-        n_v = torch.matmul(v, n_v_weight.T)
+        n_q = torch.matmul(q, n_q_proj_weight.T)
+        n_k = torch.matmul(k, n_k_proj_weight.T)
+        n_v = torch.matmul(v, n_v_proj_weight.T)
 
-        head = self.attention(n_q, n_k, n_v)
+        B, N, C = n_q.shape #batch, sequence_length, embed_dim
+        heads: torch.Tensor = []
 
-        return head
-    
-    def num_heads_tpl(
-            self, 
-            n_heads: int,
-            q: torch.Tensor, 
-            k: torch.Tensor, 
-            v: torch.Tensor, 
-            embed_dim: int,
-            head_dim: int,
-            in_proj_weight: torch.Tensor,
-        ):
-        allocate_idx = range(n_heads)
+        n_q_head = n_q.reshape(B, N, n_heads, head_dim).transpose(1, 2)
+        n_k_head = n_k.reshape(B, N, n_heads, head_dim).transpose(1, 2)
+        n_v_head = n_v.reshape(B, N, n_heads, head_dim).transpose(1, 2)
+        attn = self.attention(n_q_head, n_k_head, n_v_head)
 
-        def worker(idx):
-            return self._forward_hook(
-                idx, 
-                q, 
-                k, 
-                v,
-                embed_dim,
-                head_dim,
-                in_proj_weight,
-            )
+        return attn.transpose(1, 2).reshape(B, N, C)
 
-        with tpl(max_workers=n_heads) as p:
-            results = list(p.map(worker,allocate_idx))
+        # for n in n_heads :
+        #     n_q_head = n_q[:, : head_dim * n : head_dim * (n+ 1)]
+        #     n_k_head = n_k[:, : head_dim * n : head_dim * (n+ 1)]
+        #     n_v_head = n_v[:, : head_dim * n : head_dim * (n+ 1) ]
+        #     head = self.attention(n_q_head, n_k_head, n_v_head)
+        #     heads = torch.cat(heads, head)
 
-        return torch.concatenate(results, axis=-1)
+        
+
+        # def worker(idx):
+        #     return self._forward_hook(
+        #         idx, 
+        #         q, 
+        #         k, 
+        #         v,
+        #         embed_dim,
+        #         head_dim,
+        #         in_proj_weight,
+        #     )
+
+        # with tpl(max_workers=n_heads) as p:
+        #     results = list(p.map(worker,allocate_idx))
+
+        # return torch.concatenate(heads, axis=-1)
     
     def forward(
             self, 
