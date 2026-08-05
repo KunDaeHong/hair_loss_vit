@@ -126,8 +126,10 @@ class MHAtt(nn.Module):
         # return [ exp / np.sum(exps) for exp in exps ]
         
         # Torch version
-        exps = torch.exp(z)
-        return exps / torch.sum(exps, dim=-1, keepdim=True)
+        max_threshold = torch.max(z, dim=-1, keepdim=True)[0]
+        max_tensor = z - max_threshold
+        exps = torch.exp(max_tensor)
+        return exps / (torch.sum(exps, dim=-1, keepdim=True) + 1e-9)
     
     #Private
     # def _forward_hook(
