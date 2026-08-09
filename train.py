@@ -161,8 +161,8 @@ def show_test_model(model: nn.Module):
 
 
 if __name__ == '__main__':
-    train_model(num_epochs, model) #학습 시 활성화
-    #model.load_state_dict(torch.load("./vit_model_1.pt")) #학습을 하지 않을 시 비활성화
+    #train_model(num_epochs, model) #학습 시 활성화
+    model.load_state_dict(torch.load("./vit_model_2.pt")) #학습을 하지 않을 시 비활성화
     #test_model(model)
-    #show_test_model(model)
+    show_test_model(model)
 
