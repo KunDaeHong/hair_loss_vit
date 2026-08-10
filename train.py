@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
+from encoder import Encoder
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -11,11 +12,14 @@ from vit import VisionTransformer
 #Custom Scalp DataLoader
 from dataset_loader import BasicDataset
 
-device = torch.device('mps' if torch.backends.mps.is_available() else 'cpu') #Cuda 사용 시 mps -> cuda로 변경 필수!
+# **Note** If you training the model with nvidia gpu, Please set on cuda(mps -> cuda).
+# device = torch.device('cuda' if torch.backends.cuda.is_available() else 'cpu') # For cuda
+device = torch.device('mps' if torch.backends.mps.is_available() else 'cpu') # For Apple silicon
 
-num_epochs = 2 #Apple Silicon은 추론성능만 좋아서 epoch를 줄였습니다.
+num_epochs = 50
 num_classes = 4
-batch_size = 100
+num_encoder = 6
+batch_size = 100 # Adjust the batch size according to your VRAM.
 lr = 1e-4
 
 train_data = BasicDataset(opt_data="Training")
@@ -24,11 +28,21 @@ train_loader = DataLoader(train_data, batch_size=batch_size, shuffle=True, num_w
 test_data = BasicDataset(opt_data="Validation")
 test_loader = DataLoader(test_data, batch_size=batch_size, shuffle=True, num_workers=5, pin_memory=True)
 
-model = VisionTransformer(num_classes=num_classes, in_channels=3)
+model = VisionTransformer(num_classes=num_classes, num_encoders=num_encoder, in_channels=3)
 
-def train_model(num_epoch: int, model: nn.Module):
+def train_model(num_epoch: int, model: VisionTransformer):
+    torch.autograd.set_detect_anomaly(True)
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr = lr)
+
+    scheduler = torch.optim.lr_scheduler.OneCycleLR(
+        optimizer,
+        max_lr=1e-3, 
+        epochs=num_epochs,
+        steps_per_epoch=len(train_loader), 
+        pct_start=0.3, 
+        anneal_strategy="cos",
+    )
 
     model = model.to(device)
 
@@ -43,18 +57,27 @@ def train_model(num_epoch: int, model: nn.Module):
             outputs: tuple[torch.Tensor] = model(images)
             loss: torch.Tensor = 0
 
-            for j in range(6):
+            for j in range(num_encoder):
                 loss += criterion(outputs[j], labels[:, j])
 
             optimizer.zero_grad()
             loss.backward()
+
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
             optimizer.step()
+            scheduler.step()
 
             if(i+1) % 100 == 0:
-                print("Epoch [{}/{}], Step [{}/{}], Loss: {:.4f}".format(
-                    epoch+1, num_epochs, i+1, len(train_loader), loss.item()
+                current_lr = optimizer.param_groups[0]['lr']
+                print("Epoch [{}/{}], Step [{}/{}], Loss: {:.4f}, LR: {}".format(
+                    epoch+1, num_epochs, i+1, len(train_loader), loss.item(), current_lr
                 ))
-    torch.save(model.state_dict(), './vit_model.pt')
+
+        if (epoch + 1) % 5 == 0:
+            test_model(model)
+    script_model = torch.jit.script(model)
+    script_model.save("vit_model_2.pt")
+    # torch.save(model.state_dict(), './vit_model_2.pt') 용량을 줄이기 위해서 사용했음.(가중치만 들어있음)
 
 def test_model(model: nn.Module):
     model = model.to(device)
@@ -81,9 +104,8 @@ def test_model(model: nn.Module):
                 total_correct += (preds == labels[:, j]).sum().item()
                 total_samples += labels.size(0)
             
-            acc = total_correct / total_samples
-
-            print("Validation Acc:{}, correct: {} ".format(acc, total_correct))
+        acc = total_correct / total_samples
+        print("Validation Acc:{:.4f}, correct: {} ".format(acc, total_correct))
 
 def show_test_model(model: nn.Module):
     model.eval()
@@ -143,7 +165,7 @@ def show_test_model(model: nn.Module):
 
 
 if __name__ == '__main__':
-    # train_model(num_epochs, model) #학습 시 활성화
-    model.load_state_dict(torch.load("./vit_model.pt")) #학습을 하지 않을 시 비활성화
-    show_test_model(model)
+    train_model(num_epochs, model) # Only For train
+    #model.load_state_dict(torch.load("./vit_model_2.pt")) #Load model
+    #show_test_model(model) #Test model
 

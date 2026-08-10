@@ -3,6 +3,7 @@
 
 # ignore pycache
 __pycache__
+*.pdf
 
 # ignore model output
 *.pt
