@@ -12,12 +12,14 @@ from vit import VisionTransformer
 #Custom Scalp DataLoader
 from dataset_loader import BasicDataset
 
-device = torch.device('mps' if torch.backends.mps.is_available() else 'cpu') #Cuda 사용 시 mps -> cuda로 변경 필수!
+# **Note** If you training the model with nvidia gpu, Please set on cuda(mps -> cuda).
+# device = torch.device('cuda' if torch.backends.cuda.is_available() else 'cpu') # For cuda
+device = torch.device('mps' if torch.backends.mps.is_available() else 'cpu') # For Apple silicon
 
 num_epochs = 50
 num_classes = 4
 num_encoder = 6
-batch_size = 100
+batch_size = 100 # Adjust the batch size according to your VRAM.
 lr = 1e-4
 
 train_data = BasicDataset(opt_data="Training")
@@ -73,7 +75,9 @@ def train_model(num_epoch: int, model: VisionTransformer):
 
         if (epoch + 1) % 5 == 0:
             test_model(model)
-    torch.save(model.state_dict(), './vit_model_2.pt')
+    script_model = torch.jit.script(model)
+    script_model.save("vit_model_2.pt")
+    # torch.save(model.state_dict(), './vit_model_2.pt') 용량을 줄이기 위해서 사용했음.(가중치만 들어있음)
 
 def test_model(model: nn.Module):
     model = model.to(device)
@@ -161,8 +165,7 @@ def show_test_model(model: nn.Module):
 
 
 if __name__ == '__main__':
-    #train_model(num_epochs, model) #학습 시 활성화
-    model.load_state_dict(torch.load("./vit_model_2.pt")) #학습을 하지 않을 시 비활성화
-    #test_model(model)
-    show_test_model(model)
+    train_model(num_epochs, model) # Only For train
+    #model.load_state_dict(torch.load("./vit_model_2.pt")) #Load model
+    #show_test_model(model) #Test model
 
