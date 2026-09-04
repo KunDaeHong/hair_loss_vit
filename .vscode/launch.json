@@ -5,8 +5,11 @@
             "name": "Python Current File Debugger",
             "type": "debugpy",
             "request": "launch",
-            "program": "${file}",
-            "console": "integratedTerminal"
+            "module": "scripts.train", 
+            "console": "integratedTerminal",
+            "cwd": "${fileDirname}",
+            "env": {"PYTHONPATH": "${workspaceFolder}"}
+            
         }
     ]
 }

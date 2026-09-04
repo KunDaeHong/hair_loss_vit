@@ -5,7 +5,7 @@ from os import listdir
 from typing import Sequence
 import multiprocessing as mp
 from multiprocessing import Pool as pl
-from file_path_loader import FilePathLoader
+from scripts.dataloader.file_path_loader import FilePathLoader
 
 #Neural Engine Libraries
 import torch

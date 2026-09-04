@@ -1,6 +1,6 @@
 import torch as torch
 import torch.nn as nn
-from encoder import Encoder
+from .encoder import Encoder
 
 class VisionTransformer(nn.Module):
     def __init__(self, in_channels = 3, num_encoders = 6, embed_size = 768, img_size=(128, 128), patch_size = 16, num_classes=10, num_heads=4):
