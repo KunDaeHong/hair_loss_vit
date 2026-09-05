@@ -193,6 +193,6 @@ def show_test_model(model: nn.Module):
 if __name__ == '__main__':
     #train_model(num_epochs, model) # Only For train
     model.load_state_dict(torch.load("../vit_model_2.pt")) #Load model
-    test_model(model)
-    #show_test_model(model) #Test model
+    #test_model(model)
+    show_test_model(model) #Test model
 

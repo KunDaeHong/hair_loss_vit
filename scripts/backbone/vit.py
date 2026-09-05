@@ -2,6 +2,8 @@ import torch as torch
 import torch.nn as nn
 from .encoder import Encoder
 
+import numpy as np
+
 class VisionTransformer(nn.Module):
     def __init__(self, in_channels = 3, num_encoders = 6, embed_size = 768, img_size=(128, 128), patch_size = 16, num_classes=10, num_heads=4):
         super().__init__()
@@ -35,13 +37,14 @@ class VisionTransformer(nn.Module):
         x = torch.cat([class_token, x], dim=1)
         x = x + self.pos_embedding.unsqueeze(0)
 
-        for encoder in self.encoders:
-            x = encoder(x)
+        output = []
         
-        first_class_token = x[:, 0]
-        outputs = tuple(head(first_class_token) for head in self.mlp_head_list)
+        for i, encoder in enumerate(self.encoders):
+            x = encoder(x)
+            first_class_token = x[:, 0]
+            output.append(self.mlp_head_list[i](first_class_token))
 
-        return outputs
+        return output
 
 
 
